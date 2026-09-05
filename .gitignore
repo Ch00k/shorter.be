@@ -1,0 +1,6 @@
+/shorterbe
+coverage.out
+*.db
+*.db-shm
+*.db-wal
+/shorter.be

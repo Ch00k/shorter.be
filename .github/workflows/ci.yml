@@ -1,0 +1,120 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ["[0-9]+.[0-9]+.[0-9]+"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  FLY_APP: shorterbe
+
+# The deploy job requires a tag ref, so pushes to main and PRs only lint, test
+# and build, and a workflow_dispatch from a branch never deploys: production
+# only ever deploys from a release tag.
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2.13.2
+
+      # `golangci-lint run` reports linters only. The formatters configured in
+      # .golangci.yml are a separate pass, and without it unformatted code
+      # reaches main.
+      - name: Check formatting
+        run: golangci-lint fmt --diff ./...
+
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      # The runner has a C toolchain, so this is where the race detector runs.
+      # The image is built CGO_ENABLED=0; only the tests need cgo.
+      - name: Run tests
+        run: go test -race -count=1 -coverprofile=coverage.out ./...
+
+      - name: Report coverage
+        run: go tool cover -func=coverage.out
+
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+
+      # Building on every push means a broken Dockerfile fails here rather than
+      # at release time, and leaves the layers cached for the deploy job.
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          push: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  deploy:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: [lint, test, build]
+    runs-on: ubuntu-latest
+    concurrency:
+      group: deploy
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+      - uses: superfly/flyctl-actions/setup-flyctl@v1
+      - uses: docker/setup-buildx-action@v4
+
+      # Build in the runner rather than on fly's builder. load:true puts the
+      # image in the local Docker daemon so it can be pushed after
+      # authenticating, and the gha cache reuses layers across runs.
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          load: true
+          tags: registry.fly.io/${{ env.FLY_APP }}:${{ github.ref_name }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      # Authenticate right before pushing: fly auth docker tokens expire in
+      # about five minutes, so doing it after the slow build avoids an expired
+      # token on push.
+      - name: Push image to the fly registry
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+        run: |
+          flyctl auth docker
+          docker push registry.fly.io/${{ env.FLY_APP }}:${{ github.ref_name }}
+
+      - name: Deploy
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+        run: flyctl deploy --app ${{ env.FLY_APP }} --image registry.fly.io/${{ env.FLY_APP }}:${{ github.ref_name }}
+
+  # The release exists only once the deploy succeeded, so a release on GitHub
+  # means that version is the one serving shorter.be.
+  release:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: deploy
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: softprops/action-gh-release@v3
+        with:
+          generate_release_notes: true

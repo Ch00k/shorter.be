@@ -1,0 +1,44 @@
+app = "shorterbe"
+primary_region = "fra"
+
+[build]
+  dockerfile = "Dockerfile"
+
+# A volume attaches to a single machine, so a new machine cannot start
+# alongside the old one during a deploy. Stop and replace in place.
+[deploy]
+  strategy = "immediate"
+
+[env]
+  BASE_URL = "https://shorter.be"
+  DB_PATH = "/data/links.db"
+  PORT = "8080"
+
+# SQLite is a single local file, so the app runs as exactly one machine
+# backed by one persistent volume. Do not scale beyond a single machine.
+[mounts]
+  source = "data"
+  destination = "/data"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  min_machines_running = 1
+  # The machine holds the only copy of the database and stays up. Letting the
+  # proxy stop it would put a cold start of roughly 300ms in front of the first
+  # click after an idle period, which is most of what a redirect costs.
+  auto_stop_machines = false
+  auto_start_machines = true
+
+  # fly runs no health checks unless they are declared. This one is what makes
+  # a deploy notice a release that starts but cannot serve.
+  [[http_service.checks]]
+    grace_period = "5s"
+    interval = "30s"
+    method = "GET"
+    path = "/"
+    timeout = "5s"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "256mb"

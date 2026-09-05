@@ -1,0 +1,17 @@
+.git
+.github
+.gitignore
+.dockerignore
+.golangci.yml
+.pre-commit-config.yaml
+/shorterbe
+/shorter.be
+coverage.out
+*.db
+*.db-shm
+*.db-wal
+*_test.go
+Makefile
+README.md
+CLAUDE.md
+fly.toml
