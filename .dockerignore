@@ -13,5 +13,5 @@ coverage.out
 *_test.go
 Makefile
 README.md
-CLAUDE.md
+AGENTS.md
 fly.toml
